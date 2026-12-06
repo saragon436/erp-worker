@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+    secrets:
+      PACKAGES_TOKEN:
+        required: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: erp
+          POSTGRES_PASSWORD: erp
+          POSTGRES_DB: erp_test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U erp" --health-interval 5s --health-retries 10
+      valkey:
+        image: valkey/valkey:8
+        ports: ["6379:6379"]
+    env:
+      TEST_DATABASE_URL: postgres://erp:erp@localhost:5432/erp_test
+      REDIS_URL: redis://localhost:6379
+      # Token con read:packages para instalar @tuempresa/erp-contracts (y leer la imagen de erp-api).
+      NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: if [ -f package-lock.json ]; then npm ci; else npm install; fi
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+
+      - name: Esquema de base de datos con las migraciones de erp-api
+        run: |
+          echo "$NODE_AUTH_TOKEN" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          docker run --rm --network host -e DATABASE_URL=$TEST_DATABASE_URL \
+            ghcr.io/${{ github.repository_owner }}/erp-api:${{ vars.ERP_API_TAG || 'latest' }} node dist/database/run-migrations.js
+      - name: Pruebas de integración
+        run: npm run test:integration

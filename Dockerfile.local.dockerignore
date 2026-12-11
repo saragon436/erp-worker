@@ -1,0 +1,10 @@
+# El contexto es la carpeta con los tres repos: solo entra lo que la imagen del worker necesita.
+**
+!erp-api/contracts/package.json
+!erp-api/contracts/tsconfig.json
+!erp-api/contracts/src/**
+!erp-worker/package.json
+!erp-worker/tsconfig.json
+!erp-worker/tsconfig.build.json
+!erp-worker/src/**
+erp-worker/src/**/*.test.ts

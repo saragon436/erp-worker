@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1.7
+# Imagen del worker para Docker local. Igual que el Dockerfile de producción, pero toma los contratos
+# de erp-api/contracts en vez de GitHub Packages, mientras no estén publicados. El contexto de build es la
+# carpeta que contiene los tres repos; Dockerfile.local.dockerignore deja pasar solo lo necesario.
+
+FROM node:22-bookworm-slim AS contracts
+WORKDIR /contracts
+COPY erp-api/contracts/package.json erp-api/contracts/tsconfig.json ./
+COPY erp-api/contracts/src src
+RUN npm install --no-audit --no-fund --no-save typescript@~6.0.2 decimal.js@^10.6.0 \
+ && npx tsc -p tsconfig.json \
+ && mkdir -p /pkg && npm pack --pack-destination /pkg
+
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+COPY erp-worker/package.json ./
+COPY --from=contracts /pkg /pkg
+RUN npm install --no-audit --no-fund /pkg/*.tgz && npm install --no-audit --no-fund
+COPY erp-worker/tsconfig.json erp-worker/tsconfig.build.json ./
+COPY erp-worker/src src
+RUN npm run build && npm prune --omit=dev
+
+FROM node:22-bookworm-slim
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=build --chown=node:node /app/package.json ./
+COPY --from=build --chown=node:node /app/node_modules node_modules
+COPY --from=build --chown=node:node /app/dist dist
+USER node
+CMD ["node", "dist/main.js"]

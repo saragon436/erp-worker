@@ -3,6 +3,7 @@ import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import pg from 'pg';
 import { loadEnv } from './env.js';
+import { MAINTENANCE_TASKS, MaintenanceHandler } from './handlers/maintenance.js';
 import { NotificationHandler } from './handlers/notifications.js';
 import { createMailer } from './mail.js';
 import { OutboxRelay, type Publisher } from './outbox/relay.js';
@@ -33,7 +34,15 @@ async function main() {
   };
 
   const notifications = new NotificationHandler(pool, redis, mailer);
+  const maintenance = new MaintenanceHandler(pool, redis, mailer, log);
+  // Un programador por tarea: con varias réplicas del worker, BullMQ crea un solo trabajo por intervalo.
+  for (const [task, { everyMs }] of Object.entries(MAINTENANCE_TASKS)) {
+    await queues.get(Queues.Maintenance)!.upsertJobScheduler(task, { every: everyMs }, {
+      name: task, opts: { removeOnComplete: { count: 100 }, removeOnFail: { count: 500 } },
+    });
+  }
   const workers = [
+    new Worker(Queues.Maintenance, async (job) => maintenance.handle(job.name), { connection, concurrency: 1 }),
     new Worker<AnyJob>(
       Queues.Notifications,
       async (job) => notifications.handle(job.data as NotifyUserJob | ApprovalResolvedJob),

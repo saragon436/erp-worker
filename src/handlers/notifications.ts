@@ -1,13 +1,11 @@
-import { notifyChannel, type ApprovalResolvedJob, type NotificationDto, type NotifyUserJob } from '@tuempresa/erp-contracts';
+import { APPROVAL_OPERATIONS, notifyChannel, type ApprovalResolvedJob, type NotificationDto, type NotifyUserJob } from '@tuempresa/erp-contracts';
 import type { Redis } from 'ioredis';
 import type { Pool } from 'pg';
 import type { Mailer } from '../mail.js';
 
-const OPERATION_NAMES: Record<string, string> = {
-  'sales.discount': 'descuento',
-  'prices.change': 'cambio de precio',
-  'credit.override': 'venta sobre la línea de crédito',
-};
+const OPERATION_NAMES: Record<string, string> = Object.fromEntries(
+  APPROVAL_OPERATIONS.map((o) => [o.key, o.name.toLowerCase()]),
+);
 
 function toDto(r: any): NotificationDto {
   return {
@@ -30,21 +28,33 @@ export class NotificationHandler {
 
   private async approvalResolved(job: ApprovalResolvedJob): Promise<number> {
     const d = job.data;
+    // Quien cancela su propia solicitud no necesita aviso; el módulo dueño reacciona al evento.
+    if (d.status === 'CANCELLED') return 0;
     const what = OPERATION_NAMES[d.operation] ?? d.operation;
-    const ok = d.status === 'APPROVED';
+    const text = {
+      APPROVED: { kind: 'approval.approved', title: `Aprobaron tu solicitud de ${what}`, priority: 'NORMAL' as const, email: false },
+      REJECTED: { kind: 'approval.rejected', title: `Rechazaron tu solicitud de ${what}`, priority: 'HIGH' as const, email: true },
+      CHANGES_REQUESTED: { kind: 'approval.changes_requested', title: `Piden un cambio en tu solicitud de ${what}`, priority: 'HIGH' as const, email: true },
+    }[d.status];
     return this.create(job.eventId, {
       userIds: [d.requestedBy],
-      kind: `approval.${ok ? 'approved' : 'rejected'}`,
-      title: ok ? `Aprobaron tu solicitud de ${what}` : `Rechazaron tu solicitud de ${what}`,
-      body: `${d.entityType} ${d.entityId}`,
+      kind: text.kind,
+      title: text.title,
+      body: d.comment ? `${d.entityType} ${d.entityId} · Motivo: ${d.comment}` : `${d.entityType} ${d.entityId}`,
       link: `/aprobaciones/${d.requestId}`,
-      priority: ok ? 'NORMAL' : 'HIGH',
-      email: !ok,
+      priority: text.priority,
+      email: text.email,
     });
   }
 
   private async create(eventId: string, d: NotifyUserJob['data']): Promise<number> {
     let created = 0;
+    if (d.emailOnly) {
+      // El aviso en la aplicación ya lo creó el API en su transacción: aquí solo va el correo.
+      const { rows: users } = await this.pool.query(`SELECT email FROM core.users WHERE id = ANY($1::uuid[]) AND status = 'ACTIVE'`, [d.userIds]);
+      for (const u of users) await this.mailer.send(u.email, d.title, `${d.body ?? ''}\n\nRevísalo en el sistema.`);
+      return users.length;
+    }
     for (const userId of d.userIds) {
       const { rows } = await this.pool.query(
         `INSERT INTO notify.notifications (user_id, kind, title, body, link, priority, source_event)

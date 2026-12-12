@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 import { describe, expect, it } from 'vitest';
-import { MaintenanceHandler } from './maintenance.js';
+import { MAINTENANCE_TASKS, MaintenanceHandler } from './maintenance.js';
 import { NotificationHandler } from './notifications.js';
 
 function fakes(rows: object[], users: object[] = []) {
@@ -48,6 +48,36 @@ describe('Mantenimiento · escalamiento de aprobaciones', () => {
   it('una tarea desconocida falla en lugar de ignorarse', async () => {
     const f = fakes([]);
     await expect(new MaintenanceHandler(f.pool, f.redis as never, f.mailer, () => undefined).handle('otra')).rejects.toThrow(/desconocida/);
+  });
+});
+
+describe('Mantenimiento · limpieza y particiones', () => {
+  const pool = (rows: object[], seen: string[]) => ({ query: async (sql: string) => { seen.push(sql); return { rows }; } }) as unknown as Pool;
+
+  it('las tareas diarias corren a hora fija de Lima; el escalamiento cada minuto', () => {
+    expect(MAINTENANCE_TASKS['maintenance.purge']).toEqual({ pattern: '0 3 * * *', tz: 'America/Lima' });
+    expect(MAINTENANCE_TASKS['usage.partitions']).toEqual({ pattern: '10 3 * * *', tz: 'America/Lima' });
+    expect(MAINTENANCE_TASKS['approvals.escalate']).toEqual({ every: 60_000 });
+  });
+
+  it('la limpieza llama a core.purge_expired y suma lo borrado', async () => {
+    const seen: string[] = [];
+    const logs: string[] = [];
+    const h = new MaintenanceHandler(pool([{ what: 'idempotency_keys', removed: 3 }, { what: 'notifications', removed: 2 }, { what: 'sessions', removed: 0 }], seen),
+      { publish: async () => 1 } as never, { send: async () => undefined }, (m) => logs.push(m));
+    expect(await h.handle('maintenance.purge')).toBe(5);
+    expect(seen).toEqual(['SELECT * FROM core.purge_expired()']);
+    expect(logs).toEqual(['limpieza: idempotency_keys 3, notifications 2, sessions 0']);
+  });
+
+  it('las particiones llaman a audit.maintain_usage_partitions', async () => {
+    const seen: string[] = [];
+    const logs: string[] = [];
+    const h = new MaintenanceHandler(pool([{ change: 'CREATED', part_name: 'usage_events_202703' }], seen),
+      { publish: async () => 1 } as never, { send: async () => undefined }, (m) => logs.push(m));
+    expect(await h.handle('usage.partitions')).toBe(1);
+    expect(seen).toEqual(['SELECT * FROM audit.maintain_usage_partitions()']);
+    expect(logs).toEqual(['uso: partición usage_events_202703 creada']);
   });
 });
 

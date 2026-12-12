@@ -36,8 +36,8 @@ async function main() {
   const notifications = new NotificationHandler(pool, redis, mailer);
   const maintenance = new MaintenanceHandler(pool, redis, mailer, log);
   // Un programador por tarea: con varias réplicas del worker, BullMQ crea un solo trabajo por intervalo.
-  for (const [task, { everyMs }] of Object.entries(MAINTENANCE_TASKS)) {
-    await queues.get(Queues.Maintenance)!.upsertJobScheduler(task, { every: everyMs }, {
+  for (const [task, repeat] of Object.entries(MAINTENANCE_TASKS)) {
+    await queues.get(Queues.Maintenance)!.upsertJobScheduler(task, repeat, {
       name: task, opts: { removeOnComplete: { count: 100 }, removeOnFail: { count: 500 } },
     });
   }

@@ -3,11 +3,18 @@ import type { Redis } from 'ioredis';
 import type { Pool } from 'pg';
 import type { Mailer } from '../mail.js';
 
+/** Cada cuánto corre una tarea: un intervalo, o una hora fija en hora de Lima (cron). */
+export type MaintenanceRepeat = { every: number } | { pattern: string; tz: string };
+
 /** Tareas periódicas. Cada una es una función SQL creada por una migración de erp-api: la regla vive en la base. */
 export const MAINTENANCE_TASKS = {
   /** Recordatorios, escalamiento por plazo y reasignación de aprobaciones (RN-APR-005 y 007). */
-  'approvals.escalate': { everyMs: 60_000 },
-} as const;
+  'approvals.escalate': { every: 60_000 },
+  /** Claves de idempotencia vencidas, avisos resueltos de más de 90 días (configurable) y sesiones viejas. */
+  'maintenance.purge': { pattern: '0 3 * * *', tz: 'America/Lima' },
+  /** Particiones mensuales del registro de uso: crea las que vienen y borra las que pasan la retención (13 meses). */
+  'usage.partitions': { pattern: '10 3 * * *', tz: 'America/Lima' },
+} as const satisfies Record<string, MaintenanceRepeat>;
 export type MaintenanceTask = keyof typeof MAINTENANCE_TASKS;
 
 interface EscalationRow {
@@ -28,7 +35,23 @@ export class MaintenanceHandler {
 
   async handle(task: string): Promise<number> {
     if (task === 'approvals.escalate') return this.escalate();
+    if (task === 'maintenance.purge') return this.purge();
+    if (task === 'usage.partitions') return this.partitions();
     throw new Error(`Tarea de mantenimiento desconocida: ${task}`);
+  }
+
+  /** Devuelve cuántas filas borró en total; el detalle queda en la auditoría (maintenance.purged). */
+  private async purge(): Promise<number> {
+    const { rows } = await this.pool.query<{ what: string; removed: number }>(`SELECT * FROM core.purge_expired()`);
+    const total = rows.reduce((a, r) => a + r.removed, 0);
+    if (total) this.log(`limpieza: ${rows.map((r) => `${r.what} ${r.removed}`).join(', ')}`);
+    return total;
+  }
+
+  private async partitions(): Promise<number> {
+    const { rows } = await this.pool.query<{ change: string; part_name: string }>(`SELECT * FROM audit.maintain_usage_partitions()`);
+    for (const r of rows) this.log(`uso: partición ${r.part_name} ${r.change === 'CREATED' ? 'creada' : 'borrada por retención'}`);
+    return rows.length;
   }
 
   /**

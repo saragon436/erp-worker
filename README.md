@@ -7,7 +7,7 @@ No recibe tráfico: lee el outbox de la base de datos y atiende colas.
 |---|---|
 | `outbox/relay.ts` | Lee `messaging.outbox` con `FOR UPDATE SKIP LOCKED`, publica cada evento en su cola (`jobId` = id del evento, sin duplicados) y lo marca publicado. Eventos desconocidos o de versión no soportada quedan con `last_error` visible. |
 | `handlers/notifications.ts` | Crea avisos de forma idempotente (`usuario + evento` único), los empuja por Redis al SSE del API y envía correo cuando corresponde. El correo nunca permite aprobar o rechazar. |
-| `handlers/maintenance.ts` | Tareas periódicas en la cola `maintenance` (`upsertJobScheduler`, una a la vez). `approvals.escalate` corre cada 60 s: llama a `approvals.escalate_due()` (la lógica vive en la base, migración del API), empuja los avisos por Redis y envía los correos de recordatorio y escalamiento. |
+| `handlers/maintenance.ts` | Tareas periódicas en la cola `maintenance` (`upsertJobScheduler`, una a la vez, un solo trabajo aunque haya varias réplicas). La lógica vive en funciones SQL de las migraciones del API. `approvals.escalate` cada 60 s: `approvals.escalate_due()`, empuja los avisos por Redis y envía los correos. `maintenance.purge` a las 03:00 de Lima: `core.purge_expired()` (claves de idempotencia vencidas, avisos resueltos de más de 90 días, sesiones viejas). `usage.partitions` a las 03:10: `audit.maintain_usage_partitions()` (meses del registro de uso y retención de 13 meses). |
 | `fiscal/` | Puerto `FiscalGateway` hacia SUNAT, simulador y la política de reintentos: sin respuesta → `UNKNOWN_RESULT` y **consulta antes de reenviar**. La cola fiscal se activa en la Fase 2 junto con las tablas de comprobantes. |
 
 ## Desarrollo local
@@ -25,7 +25,7 @@ npm run test:integration   # contra la base erp_test de erp-api
 
 ## Contratos
 
-Depende de `@tuempresa/erp-contracts` (publicado por `erp-api`). Acepta la versión actual de cada
+Depende de `@tuempresa/erp-contracts` `^0.2.0` (publicado por `erp-api`). Acepta la versión actual de cada
 trabajo y la anterior, para poder desplegar API y worker por separado. Orden cuando un cambio toca
 ambos: **API → worker → web**.
 

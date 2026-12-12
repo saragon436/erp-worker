@@ -1,4 +1,4 @@
-import { Queues, type AnyJob, type ApprovalResolvedJob, type NotifyUserJob, type QueueName } from '@tuempresa/erp-contracts';
+import { Queues, type AnyJob, type ApprovalResolvedJob, type NotifyUserJob, type QueueName } from '@saragon436/erp-contracts';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import pg from 'pg';

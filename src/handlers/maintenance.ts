@@ -1,4 +1,4 @@
-import { notifyChannel, type NotificationDto } from '@tuempresa/erp-contracts';
+import { notifyChannel, type NotificationDto } from '@saragon436/erp-contracts';
 import type { Redis } from 'ioredis';
 import type { Pool } from 'pg';
 import type { Mailer } from '../mail.js';

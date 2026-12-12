@@ -1,4 +1,4 @@
-import { CpeStatus } from '@tuempresa/erp-contracts';
+import { CpeStatus } from '@saragon436/erp-contracts';
 import type { SendOutcome, StatusOutcome } from './gateway.js';
 
 /**

@@ -1,4 +1,4 @@
-import { APPROVAL_OPERATIONS, notifyChannel, type ApprovalResolvedJob, type NotificationDto, type NotifyUserJob } from '@tuempresa/erp-contracts';
+import { APPROVAL_OPERATIONS, notifyChannel, type ApprovalResolvedJob, type NotificationDto, type NotifyUserJob } from '@saragon436/erp-contracts';
 import type { Redis } from 'ioredis';
 import type { Pool } from 'pg';
 import type { Mailer } from '../mail.js';

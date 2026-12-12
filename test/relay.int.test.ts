@@ -1,4 +1,4 @@
-import type { AnyJob, QueueName } from '@tuempresa/erp-contracts';
+import type { AnyJob, QueueName } from '@saragon436/erp-contracts';
 import { Redis } from 'ioredis';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

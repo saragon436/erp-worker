@@ -1,4 +1,4 @@
-import { CURRENT_JOB_VERSION, EventRouting, type AnyJob, type QueueName } from '@tuempresa/erp-contracts';
+import { CURRENT_JOB_VERSION, EventRouting, type AnyJob, type QueueName } from '@saragon436/erp-contracts';
 import type { Pool } from 'pg';
 
 export interface Publisher {

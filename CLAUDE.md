@@ -21,8 +21,8 @@ máquina de estados del CPE, Fases 1 a 4).
 Orden de despliegue cuando un cambio toca varios repos: **API → worker → web**. Este repo **nunca**
 crea ni altera tablas: si necesita una, la migración va en erp-api.
 
-> El paquete aún se llama `@tuempresa/erp-contracts` (`package.json`, `.npmrc`). Debe pasar a
-> `@saragon436` cuando erp-api lo renombre y publique.
+> El paquete es `@saragon436/erp-contracts` en GitHub Packages (el scope debe ser el dueño de los repos;
+> registry en `.npmrc`).
 
 ## Estructura
 

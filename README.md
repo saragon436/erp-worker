@@ -15,7 +15,7 @@ No recibe tráfico: lee el outbox de la base de datos y atiende colas.
 Requiere la infraestructura y la base migrada de `erp-api` (`docker compose up -d` allí).
 
 ```bash
-export NODE_AUTH_TOKEN=<token de GitHub con read:packages>   # para @tuempresa/erp-contracts
+export NODE_AUTH_TOKEN=<token de GitHub con read:packages>   # para @saragon436/erp-contracts
 npm install            # la primera vez genera package-lock.json: súbelo al repositorio
 cp .env.example .env
 npm run build && node --env-file=.env dist/main.js
@@ -25,7 +25,7 @@ npm run test:integration   # contra la base erp_test de erp-api
 
 ## Contratos
 
-Depende de `@tuempresa/erp-contracts` `^0.2.0` (publicado por `erp-api`). Acepta la versión actual de cada
+Depende de `@saragon436/erp-contracts` `^0.2.0` (publicado por `erp-api`). Acepta la versión actual de cada
 trabajo y la anterior, para poder desplegar API y worker por separado. Orden cuando un cambio toca
 ambos: **API → worker → web**.
 

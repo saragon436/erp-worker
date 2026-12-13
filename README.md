@@ -25,7 +25,7 @@ npm run test:integration   # contra la base erp_test de erp-api
 
 ## Contratos
 
-Depende de `@saragon436/erp-contracts` `^0.2.0` (publicado por `erp-api`). Acepta la versión actual de cada
+Depende de `@saragon436/erp-contracts` `^0.3.0` (publicado por `erp-api`). Acepta la versión actual de cada
 trabajo y la anterior, para poder desplegar API y worker por separado. Orden cuando un cambio toca
 ambos: **API → worker → web**.
 

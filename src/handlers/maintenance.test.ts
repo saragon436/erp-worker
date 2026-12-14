@@ -59,6 +59,17 @@ describe('Mantenimiento · limpieza y particiones', () => {
     expect(MAINTENANCE_TASKS['usage.partitions']).toEqual({ pattern: '10 3 * * *', tz: 'America/Lima' });
     expect(MAINTENANCE_TASKS['approvals.escalate']).toEqual({ every: 60_000 });
     expect(MAINTENANCE_TASKS['inventory.alerts']).toEqual({ pattern: '0 6 * * *', tz: 'America/Lima' });
+    expect(MAINTENANCE_TASKS['sales.expire_orders']).toEqual({ every: 600_000 });
+  });
+
+  it('el vencimiento de reservas llama a sales.expire_orders y registra los pedidos liberados', async () => {
+    const seen: string[] = [];
+    const logs: string[] = [];
+    const h = new MaintenanceHandler(pool([{ order_id: 'o1', code: 'PED-001270' }], seen), { publish: async () => 1 } as never, { send: async () => undefined },
+      (m) => logs.push(m));
+    expect(await h.handle('sales.expire_orders')).toBe(1);
+    expect(seen).toEqual(['SELECT * FROM sales.expire_orders()']);
+    expect(logs).toEqual(['ventas: 1 reserva(s) vencida(s) liberada(s): PED-001270']);
   });
 
   it('las alertas de inventario llaman a inventory.daily_alerts y empujan cada aviso', async () => {

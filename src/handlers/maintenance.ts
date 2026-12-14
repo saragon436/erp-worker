@@ -16,6 +16,8 @@ export const MAINTENANCE_TASKS = {
   'usage.partitions': { pattern: '10 3 * * *', tz: 'America/Lima' },
   /** Alertas de inventario (stock bajo mínimo, lotes por vencer y vencidos): un aviso por usuario al empezar el día. */
   'inventory.alerts': { pattern: '0 6 * * *', tz: 'America/Lima' },
+  /** Libera las reservas de pedidos vencidas sin despacho (stock y promoción), en el orden global de bloqueos. */
+  'sales.expire_orders': { every: 600_000 },
 } as const satisfies Record<string, MaintenanceRepeat>;
 export type MaintenanceTask = keyof typeof MAINTENANCE_TASKS;
 
@@ -40,6 +42,7 @@ export class MaintenanceHandler {
     if (task === 'maintenance.purge') return this.purge();
     if (task === 'usage.partitions') return this.partitions();
     if (task === 'inventory.alerts') return this.inventoryAlerts();
+    if (task === 'sales.expire_orders') return this.expireOrders();
     throw new Error(`Tarea de mantenimiento desconocida: ${task}`);
   }
 
@@ -54,6 +57,13 @@ export class MaintenanceHandler {
   private async partitions(): Promise<number> {
     const { rows } = await this.pool.query<{ change: string; part_name: string }>(`SELECT * FROM audit.maintain_usage_partitions()`);
     for (const r of rows) this.log(`uso: partición ${r.part_name} ${r.change === 'CREATED' ? 'creada' : 'borrada por retención'}`);
+    return rows.length;
+  }
+
+  /** La regla vive en sales.expire_orders() (migración de erp-api): aquí solo se llama y se registra cuántos venció. */
+  private async expireOrders(): Promise<number> {
+    const { rows } = await this.pool.query<{ order_id: string; code: string }>(`SELECT * FROM sales.expire_orders()`);
+    if (rows.length) this.log(`ventas: ${rows.length} reserva(s) vencida(s) liberada(s): ${rows.map((r) => r.code).join(', ')}`);
     return rows.length;
   }
 

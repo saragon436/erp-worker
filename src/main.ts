@@ -1,10 +1,11 @@
-import { Queues, type AnyJob, type ApprovalResolvedJob, type NotifyUserJob, type QueueName } from '@saragon436/erp-contracts';
+import { Queues, type AnyJob, type ApprovalResolvedJob, type NotifyUserJob, type PurchaseOrderEmailJob, type QueueName } from '@saragon436/erp-contracts';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import pg from 'pg';
 import { loadEnv } from './env.js';
 import { MAINTENANCE_TASKS, MaintenanceHandler } from './handlers/maintenance.js';
 import { NotificationHandler } from './handlers/notifications.js';
+import { PurchaseOrderMailHandler } from './handlers/purchase-orders.js';
 import { createMailer } from './mail.js';
 import { OutboxRelay, type Publisher } from './outbox/relay.js';
 
@@ -35,6 +36,7 @@ async function main() {
 
   const notifications = new NotificationHandler(pool, redis, mailer);
   const maintenance = new MaintenanceHandler(pool, redis, mailer, log);
+  const purchaseOrders = new PurchaseOrderMailHandler(pool, mailer, log);
   // Un programador por tarea: con varias réplicas del worker, BullMQ crea un solo trabajo por intervalo.
   for (const [task, repeat] of Object.entries(MAINTENANCE_TASKS)) {
     await queues.get(Queues.Maintenance)!.upsertJobScheduler(task, repeat, {
@@ -47,6 +49,16 @@ async function main() {
       Queues.Notifications,
       async (job) => notifications.handle(job.data as NotifyUserJob | ApprovalResolvedJob),
       { connection, concurrency: 10 },
+    ),
+    // Correo a terceros (proveedores): pocos a la vez para no saturar el SMTP.
+    new Worker<AnyJob>(
+      Queues.Messaging,
+      async (job) => {
+        const data = job.data;
+        if (data.type === 'purchase-order.email') return purchaseOrders.handle(data as PurchaseOrderEmailJob);
+        throw new Error(`Trabajo no soportado en ${Queues.Messaging}: ${data.type}`);
+      },
+      { connection, concurrency: 2 },
     ),
     // La cola fiscal se activa en la Fase 2 junto con las tablas de comprobantes;
     // la política (src/fiscal/policy.ts) y el simulador ya están probados.

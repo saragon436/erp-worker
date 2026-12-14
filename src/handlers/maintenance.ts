@@ -14,6 +14,8 @@ export const MAINTENANCE_TASKS = {
   'maintenance.purge': { pattern: '0 3 * * *', tz: 'America/Lima' },
   /** Particiones mensuales del registro de uso: crea las que vienen y borra las que pasan la retención (13 meses). */
   'usage.partitions': { pattern: '10 3 * * *', tz: 'America/Lima' },
+  /** Alertas de inventario (stock bajo mínimo, lotes por vencer y vencidos): un aviso por usuario al empezar el día. */
+  'inventory.alerts': { pattern: '0 6 * * *', tz: 'America/Lima' },
 } as const satisfies Record<string, MaintenanceRepeat>;
 export type MaintenanceTask = keyof typeof MAINTENANCE_TASKS;
 
@@ -37,6 +39,7 @@ export class MaintenanceHandler {
     if (task === 'approvals.escalate') return this.escalate();
     if (task === 'maintenance.purge') return this.purge();
     if (task === 'usage.partitions') return this.partitions();
+    if (task === 'inventory.alerts') return this.inventoryAlerts();
     throw new Error(`Tarea de mantenimiento desconocida: ${task}`);
   }
 
@@ -51,6 +54,24 @@ export class MaintenanceHandler {
   private async partitions(): Promise<number> {
     const { rows } = await this.pool.query<{ change: string; part_name: string }>(`SELECT * FROM audit.maintain_usage_partitions()`);
     for (const r of rows) this.log(`uso: partición ${r.part_name} ${r.change === 'CREATED' ? 'creada' : 'borrada por retención'}`);
+    return rows.length;
+  }
+
+  /**
+   * La función crea un aviso por usuario con existencias a la vista (una sola vez al día); aquí se empujan en
+   * tiempo real. Sin correo: es un resumen diario, no una acción pendiente.
+   */
+  private async inventoryAlerts(): Promise<number> {
+    const { rows } = await this.pool.query<{ notification_id: string; user_id: string; title: string; link: string }>(
+      `SELECT * FROM inventory.daily_alerts()`);
+    for (const r of rows) {
+      const dto: NotificationDto = {
+        id: r.notification_id, kind: 'inventory.alerts', title: r.title, body: null, link: r.link, priority: 'NORMAL',
+        createdAt: new Date().toISOString(), readAt: null, resolvedAt: null,
+      };
+      await this.redis.publish(notifyChannel(r.user_id), JSON.stringify(dto)).catch(() => undefined);
+    }
+    if (rows.length) this.log(`inventario: ${rows.length} aviso(s) de alertas`);
     return rows.length;
   }
 

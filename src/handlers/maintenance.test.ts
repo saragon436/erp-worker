@@ -58,6 +58,18 @@ describe('Mantenimiento · limpieza y particiones', () => {
     expect(MAINTENANCE_TASKS['maintenance.purge']).toEqual({ pattern: '0 3 * * *', tz: 'America/Lima' });
     expect(MAINTENANCE_TASKS['usage.partitions']).toEqual({ pattern: '10 3 * * *', tz: 'America/Lima' });
     expect(MAINTENANCE_TASKS['approvals.escalate']).toEqual({ every: 60_000 });
+    expect(MAINTENANCE_TASKS['inventory.alerts']).toEqual({ pattern: '0 6 * * *', tz: 'America/Lima' });
+  });
+
+  it('las alertas de inventario llaman a inventory.daily_alerts y empujan cada aviso', async () => {
+    const seen: string[] = [];
+    const published: Array<[string, string]> = [];
+    const h = new MaintenanceHandler(pool([{ notification_id: 'n9', user_id: 'u-pedro', title: 'Inventario: 1 bajo mínimo', link: '/inventario?vista=alertas' }], seen),
+      { publish: async (c: string, m: string) => { published.push([c, m]); return 1; } } as never, { send: async () => undefined }, () => undefined);
+    expect(await h.handle('inventory.alerts')).toBe(1);
+    expect(seen).toEqual(['SELECT * FROM inventory.daily_alerts()']);
+    expect(published[0][0]).toBe('notify:user:u-pedro');
+    expect(JSON.parse(published[0][1])).toMatchObject({ id: 'n9', kind: 'inventory.alerts', title: 'Inventario: 1 bajo mínimo' });
   });
 
   it('la limpieza llama a core.purge_expired y suma lo borrado', async () => {

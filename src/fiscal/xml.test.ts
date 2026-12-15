@@ -84,4 +84,45 @@ describe('XML de las notas (UBL 2.1)', () => {
     expect(xml).toContain('<cbc:DebitedQuantity unitCode="NIU">1</cbc:DebitedQuantity>');
     expect(() => buildCpeXml({ ...nc, reference: null })).toThrow(/no tiene el comprobante/);
   });
+
+  const gre: CpeXmlData = {
+    ...base, docType: '09', series: 'T001', number: 15, dueDate: null, paymentTerms: null,
+    igvPercent: '0', subtotal: '0.00', exempt: '0.00', igv: '0.00', total: '0.00',
+    customer: { docType: 'RUC', docNumber: '20512345678', name: 'Distribuidora San Martín S.A.C.', address: 'Av. Perú 1450, San Martín de Porres, Lima' },
+    guide: {
+      reasonCode: '01', transportMode: '02', startDate: '2026-12-15', weightKg: '24.5',
+      origin: { address: 'Av. Los Próceres 123, Lima', ubigeo: '150101' }, destination: { address: 'Av. Perú 1450, San Martín de Porres, Lima', ubigeo: '150135' },
+      carrier: null, vehiclePlate: 'ABC-123', driver: { name: 'Juan Pérez', docNumber: '45678912', license: 'Q45678912' },
+    },
+    lines: [{ lineNo: 1, description: 'ACEITE VEGETAL BOTELLA 1 L · Caja x12', unitCode: 'NIU', quantity: '4', unitPrice: '0.0000', amount: '0.00', taxable: false, taxIncluded: false }],
+  };
+
+  it('GRE remitente: DespatchAdvice con motivo, transporte privado, partida y llegada con ubigeo, y bienes sin importes', () => {
+    const xml = buildCpeXml(gre);
+    expect(xml).toContain('<DespatchAdvice xmlns="urn:oasis:names:specification:ubl:schema:xsd:DespatchAdvice-2"');
+    expect(xml).toContain('<cbc:ID>T001-00000015</cbc:ID>');
+    expect(xml).toMatch(/<cbc:DespatchAdviceTypeCode[^>]*>09<\/cbc:DespatchAdviceTypeCode>/);
+    expect(xml).toMatch(/<cbc:HandlingCode[^>]*>01<\/cbc:HandlingCode>/);
+    expect(xml).toMatch(/<cbc:TransportModeCode[^>]*>02<\/cbc:TransportModeCode>/);
+    expect(xml).toContain('<cbc:GrossWeightMeasure unitCode="KGM">24.500</cbc:GrossWeightMeasure>');
+    expect(xml).toContain('<cac:DriverPerson><cbc:ID schemeID="1">45678912</cbc:ID><cbc:FirstName>Juan Pérez</cbc:FirstName>');
+    expect(xml).toContain('<cac:IdentityDocumentReference><cbc:ID>Q45678912</cbc:ID></cac:IdentityDocumentReference>');
+    expect(xml).toContain('<cac:TransportEquipment><cbc:ID>ABC-123</cbc:ID></cac:TransportEquipment>');
+    expect(xml).toContain('<cac:DeliveryAddress><cbc:ID schemeAgencyName="PE:INEI" schemeName="Ubigeos">150135</cbc:ID>');
+    expect(xml).toContain('<cac:DespatchAddress><cbc:ID schemeAgencyName="PE:INEI" schemeName="Ubigeos">150101</cbc:ID>');
+    expect(xml).toContain('<cbc:DeliveredQuantity unitCode="NIU">4</cbc:DeliveredQuantity>');
+    expect(xml).not.toContain('PayableAmount');
+    expect(xml).not.toContain('FormaPago');
+    expect(xml.endsWith('</DespatchAdvice>')).toBe(true);
+  });
+
+  it('GRE por agencia: transporte público con el RUC del transportista; sin datos del traslado no se arma', () => {
+    const xml = buildCpeXml({
+      ...gre, guide: { ...gre.guide!, transportMode: '01', carrier: { name: 'Transportes Andinos S.A.C.', ruc: '20100070970' }, driver: null, vehiclePlate: null },
+    });
+    expect(xml).toMatch(/<cbc:TransportModeCode[^>]*>01<\/cbc:TransportModeCode>/);
+    expect(xml).toContain('<cac:CarrierParty><cac:PartyIdentification><cbc:ID schemeID="6">20100070970</cbc:ID>');
+    expect(xml).not.toContain('DriverPerson');
+    expect(() => buildCpeXml({ ...gre, guide: null })).toThrow(/datos del traslado/);
+  });
 });

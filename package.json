@@ -17,7 +17,7 @@
     "test:integration": "vitest run --project integration"
   },
   "dependencies": {
-    "@saragon436/erp-contracts": "^0.6.0",
+    "@saragon436/erp-contracts": "^0.7.0",
     "bullmq": "^6.7.12",
     "decimal.js": "^10.6.0",
     "ioredis": "^6.1.1",

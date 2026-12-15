@@ -1,10 +1,10 @@
-import { cpeNumber, round2, splitTaxIncluded, type Money } from '@saragon436/erp-contracts';
+import { cpeNumber, round2, splitTaxIncluded, type GuideDataDto, type Money } from '@saragon436/erp-contracts';
 import { Decimal } from 'decimal.js';
 import { createHash } from 'node:crypto';
 
 /** Lo que el XML necesita del comprobante: es la copia fija guardada al numerar, nunca los datos vivos. */
 export interface CpeXmlData {
-  docType: '01' | '03' | '07' | '08';
+  docType: '01' | '03' | '07' | '08' | '09';
   /** NC y ND: el comprobante que modifican (catálogo 09 o 10 para el motivo) y el sustento. */
   reference?: { docType: '01' | '03'; number: string; reasonCode: string; support: string } | null;
   series: string;
@@ -13,7 +13,10 @@ export interface CpeXmlData {
   issueTime: string;
   dueDate: string | null;
   currency: string;
-  paymentTerms: 'CASH' | 'CREDIT';
+  /** Null en la guía de remisión. */
+  paymentTerms: 'CASH' | 'CREDIT' | null;
+  /** Guía de remisión (09): la copia fija del traslado. */
+  guide?: GuideDataDto | null;
   issuer: { ruc: string; legalName: string; branchCode: string };
   customer: { docType: string | null; docNumber: string | null; name: string; address: string | null };
   igvPercent: string;
@@ -51,6 +54,7 @@ const SHAPE = {
  * que nunca está en el repositorio (se configura al pasar al envío real).
  */
 export function buildCpeXml(d: CpeXmlData): string {
+  if (d.docType === '09') return buildDespatchXml(d);
   const cur = esc(d.currency);
   const shape = SHAPE[d.docType];
   const note = d.docType === '07' || d.docType === '08';
@@ -131,6 +135,72 @@ export function buildCpeXml(d: CpeXmlData): string {
     `</cac:${shape.total}>`,
     ...lines,
     `</${shape.root}>`,
+  ].join('');
+}
+
+/**
+ * GRE remitente (DespatchAdvice UBL 2.1, tipo 09): motivo de traslado (catálogo 20), modalidad (catálogo 18: 01 público
+ * con el RUC del transportista, 02 privado con vehículo y conductor), peso bruto, punto de partida y de llegada con su
+ * ubigeo, y los bienes sin importes.
+ */
+export function buildDespatchXml(d: CpeXmlData): string {
+  const g = d.guide;
+  if (!g) throw new Error('La guía no tiene los datos del traslado');
+  const scheme = d.customer.docType ? (ID_SCHEME[d.customer.docType] ?? '0') : '0';
+  const address = (tag: string, a: { address: string; ubigeo: string | null }) =>
+    `<cac:${tag}>${a.ubigeo ? `<cbc:ID schemeAgencyName="PE:INEI" schemeName="Ubigeos">${esc(a.ubigeo)}</cbc:ID>` : ''}`
+    + `<cac:AddressLine><cbc:Line>${esc(a.address)}</cbc:Line></cac:AddressLine></cac:${tag}>`;
+  const stage = [
+    '<cac:ShipmentStage>',
+    `<cbc:TransportModeCode listAgencyName="PE:SUNAT" listName="Modalidad de traslado" listURI="urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo18">${g.transportMode}</cbc:TransportModeCode>`,
+    `<cac:TransitPeriod><cbc:StartDate>${esc(g.startDate)}</cbc:StartDate></cac:TransitPeriod>`,
+    g.carrier
+      ? `<cac:CarrierParty><cac:PartyIdentification><cbc:ID schemeID="6">${esc(g.carrier.ruc)}</cbc:ID></cac:PartyIdentification>`
+        + `<cac:PartyLegalEntity><cbc:RegistrationName>${esc(g.carrier.name)}</cbc:RegistrationName></cac:PartyLegalEntity></cac:CarrierParty>`
+      : '',
+    g.driver
+      ? `<cac:DriverPerson><cbc:ID schemeID="${/^\d{8}$/.test(g.driver.docNumber) ? '1' : '4'}">${esc(g.driver.docNumber)}</cbc:ID>`
+        + `<cbc:FirstName>${esc(g.driver.name)}</cbc:FirstName><cbc:JobTitle>Principal</cbc:JobTitle>`
+        + `<cac:IdentityDocumentReference><cbc:ID>${esc(g.driver.license)}</cbc:ID></cac:IdentityDocumentReference></cac:DriverPerson>`
+      : '',
+    '</cac:ShipmentStage>',
+  ].join('');
+  const lines = d.lines.map((l) => [
+    '<cac:DespatchLine>',
+    `<cbc:ID>${l.lineNo}</cbc:ID>`,
+    `<cbc:DeliveredQuantity unitCode="${esc(l.unitCode)}">${esc(l.quantity)}</cbc:DeliveredQuantity>`,
+    `<cac:OrderLineReference><cbc:LineID>${l.lineNo}</cbc:LineID></cac:OrderLineReference>`,
+    `<cac:Item><cbc:Description>${esc(l.description)}</cbc:Description></cac:Item>`,
+    '</cac:DespatchLine>',
+  ].join(''));
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<DespatchAdvice xmlns="urn:oasis:names:specification:ubl:schema:xsd:DespatchAdvice-2"',
+    ' xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"',
+    ' xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"',
+    ' xmlns:ext="urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2">',
+    '<ext:UBLExtensions><ext:UBLExtension><ext:ExtensionContent/></ext:UBLExtension></ext:UBLExtensions>',
+    '<cbc:UBLVersionID>2.1</cbc:UBLVersionID><cbc:CustomizationID>2.0</cbc:CustomizationID>',
+    `<cbc:ID>${esc(cpeNumber(d.series, d.number))}</cbc:ID>`,
+    `<cbc:IssueDate>${d.issueDate}</cbc:IssueDate><cbc:IssueTime>${d.issueTime}</cbc:IssueTime>`,
+    '<cbc:DespatchAdviceTypeCode listAgencyName="PE:SUNAT" listName="Tipo de Documento" listURI="urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo01">09</cbc:DespatchAdviceTypeCode>',
+    '<cac:DespatchSupplierParty><cac:Party>',
+    `<cac:PartyIdentification><cbc:ID schemeID="6">${esc(d.issuer.ruc)}</cbc:ID></cac:PartyIdentification>`,
+    `<cac:PartyLegalEntity><cbc:RegistrationName>${esc(d.issuer.legalName)}</cbc:RegistrationName></cac:PartyLegalEntity>`,
+    '</cac:Party></cac:DespatchSupplierParty>',
+    '<cac:DeliveryCustomerParty><cac:Party>',
+    `<cac:PartyIdentification><cbc:ID schemeID="${scheme}">${esc(d.customer.docNumber ?? '-')}</cbc:ID></cac:PartyIdentification>`,
+    `<cac:PartyLegalEntity><cbc:RegistrationName>${esc(d.customer.name)}</cbc:RegistrationName></cac:PartyLegalEntity>`,
+    '</cac:Party></cac:DeliveryCustomerParty>',
+    '<cac:Shipment><cbc:ID>SUNAT_Envio</cbc:ID>',
+    `<cbc:HandlingCode listAgencyName="PE:SUNAT" listName="Motivo de traslado" listURI="urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo20">${esc(g.reasonCode)}</cbc:HandlingCode>`,
+    `<cbc:GrossWeightMeasure unitCode="KGM">${esc(new Decimal(g.weightKg).toFixed(3))}</cbc:GrossWeightMeasure>`,
+    stage,
+    `<cac:Delivery>${address('DeliveryAddress', g.destination)}<cac:Despatch>${address('DespatchAddress', g.origin)}</cac:Despatch></cac:Delivery>`,
+    g.vehiclePlate ? `<cac:TransportHandlingUnit><cac:TransportEquipment><cbc:ID>${esc(g.vehiclePlate)}</cbc:ID></cac:TransportEquipment></cac:TransportHandlingUnit>` : '',
+    '</cac:Shipment>',
+    ...lines,
+    '</DespatchAdvice>',
   ].join('');
 }
 

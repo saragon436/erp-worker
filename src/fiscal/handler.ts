@@ -101,7 +101,7 @@ export class FiscalHandler {
               to_char(d.issued_at AT TIME ZONE 'America/Lima', 'HH24:MI:SS') AS issue_time, to_char(d.due_date, 'YYYY-MM-DD') AS due_date,
               d.currency, d.payment_terms, d.customer_doc_type, d.customer_doc_number, d.customer_name, d.customer_address,
               d.igv_percent::text AS igvp, d.subtotal::text AS subtotal, d.exempt::text AS exempt, d.igv::text AS igv, d.total::text AS total,
-              co.ruc, co.legal_name, b.sunat_code, d.note_reason_code, d.note_support, f.doc_type AS ref_type, f.series AS ref_series, f.number AS ref_number
+              co.ruc, co.legal_name, b.sunat_code, d.note_reason_code, d.note_support, f.doc_type AS ref_type, f.series AS ref_series, f.number AS ref_number, d.guide
          FROM billing.documents d JOIN core.companies co ON co.id = d.company_id JOIN core.branches b ON b.id = d.branch_id
          LEFT JOIN billing.documents f ON f.id = d.ref_document_id WHERE d.id = $1`, [id]);
     const { rows: lines } = await c.query(
@@ -109,7 +109,7 @@ export class FiscalHandler {
          FROM billing.document_lines WHERE document_id = $1 ORDER BY line_no`, [id]);
     return {
       docType: d.doc_type, series: String(d.series).trim(), number: d.number, issueDate: d.issue_date, issueTime: d.issue_time, dueDate: d.due_date,
-      currency: String(d.currency).trim(), paymentTerms: d.payment_terms,
+      currency: String(d.currency).trim(), paymentTerms: d.payment_terms, guide: d.guide ?? null,
       issuer: { ruc: String(d.ruc).trim(), legalName: d.legal_name, branchCode: d.sunat_code },
       customer: { docType: d.customer_doc_type, docNumber: d.customer_doc_number, name: d.customer_name, address: d.customer_address },
       igvPercent: d.igvp, subtotal: d.subtotal, exempt: d.exempt, igv: d.igv, total: d.total,

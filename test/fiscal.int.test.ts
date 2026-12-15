@@ -62,7 +62,7 @@ describe('Cola fiscal (integración)', () => {
     const { rows: [c] } = await pool.query(`SELECT id FROM core.companies ORDER BY created_at LIMIT 1`);
     let { rows: [b] } = await pool.query(`SELECT id FROM core.branches WHERE company_id = $1 LIMIT 1`, [c.id]);
     if (!b) ({ rows: [b] } = await pool.query(`INSERT INTO core.branches (company_id, sunat_code, name) VALUES ($1, '0000', 'Lima Centro') RETURNING id`, [c.id]));
-    await pool.query(`DELETE FROM billing.documents WHERE series = 'F998'`);
+    await pool.query(`DELETE FROM billing.documents WHERE series IN ('F998','T998')`);
     let { rows: [s] } = await pool.query(`SELECT id FROM core.document_series WHERE series = 'F998'`);
     if (!s) {
       ({ rows: [s] } = await pool.query(
@@ -82,7 +82,7 @@ describe('Cola fiscal (integración)', () => {
   });
 
   afterAll(async () => {
-    await pool.query(`DELETE FROM billing.documents WHERE series = 'F998'`);
+    await pool.query(`DELETE FROM billing.documents WHERE series IN ('F998','T998')`);
     await pool.end();
   });
 
@@ -165,5 +165,32 @@ describe('Cola fiscal (integración)', () => {
     expect(scheduled).toEqual([{ job: expect.objectContaining({ type: 'cpe.query-status', data: { documentId: cut, attempt: 1 } }), delayMs: 0 }]);
     expect(await h.emit(lost)).toBe('sent');
     expect(gw.sends).toEqual(['F998-00000032']);
+  });
+
+  it('la guía de remisión (09) se envía como DespatchAdvice con su copia fija del traslado', async () => {
+    const gw = new SpyGateway(new SimulatedFiscalGateway());
+    const h = new FiscalHandler(pool, gw, scheduler, notify, { timeoutMs: 5_000 });
+    const guide = {
+      reasonCode: '01', transportMode: '02', startDate: '2026-12-15', weightKg: '45.2',
+      origin: { address: 'Av. Los Próceres 123, Lima', ubigeo: '150101' }, destination: { address: 'Av. Perú 1450, San Martín de Porres, Lima', ubigeo: '150135' },
+      carrier: null, vehiclePlate: 'ABC-123', driver: { name: 'Juan Pérez', docNumber: '45678912', license: 'Q45678912' },
+    };
+    const { rows: [d] } = await pool.query(
+      `INSERT INTO billing.documents (company_id, branch_id, series_id, doc_type, series, number, issue_date, origin_type, origin_id, origin_code,
+                                      customer_name, customer_doc_type, customer_doc_number, customer_address, payment_terms,
+                                      igv_percent, subtotal, exempt, igv, total, status, created_by, guide)
+       VALUES ($1,$2,$3,'09','T998',41,current_date,'SHIPMENT',gen_random_uuid(),'DES-000999','Distribuidora San Martín S.A.C.','RUC','20512345678',
+               'Av. Perú 1450, San Martín de Porres, Lima',NULL,0,0,0,0,0,'QUEUED',$4,$5) RETURNING id`,
+      [ctx.company, ctx.branch, ctx.series, ctx.user, JSON.stringify(guide)]);
+    await pool.query(
+      `INSERT INTO billing.document_lines (document_id, line_no, sku, description, unit_code, quantity, base_quantity, unit_price, amount, taxable, tax_included)
+       VALUES ($1, 1, 'ACE-1L', 'ACEITE VEGETAL BOTELLA 1 L · Caja x12', 'NIU', 4, 48, 0, 0, false, false)`, [d.id]);
+    expect(await h.emit(d.id)).toBe('sent');
+    expect(gw.sends).toEqual(['T998-00000041']);
+    expect(await row(d.id)).toMatchObject({ status: 'ACCEPTED', cdr: 'CDR-T998-00000041', xml: true });
+    const { rows: [x] } = await pool.query(`SELECT signed_xml FROM billing.documents WHERE id = $1`, [d.id]);
+    expect(x.signed_xml).toContain('<DespatchAdvice');
+    expect(x.signed_xml).toContain('<cac:DriverPerson><cbc:ID schemeID="1">45678912</cbc:ID>');
+    expect(x.signed_xml).toContain('<cbc:GrossWeightMeasure unitCode="KGM">45.200</cbc:GrossWeightMeasure>');
   });
 });

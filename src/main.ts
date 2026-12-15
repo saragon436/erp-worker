@@ -1,4 +1,7 @@
 import { Queues, type AnyJob, type ApprovalResolvedJob, type NotifyUserJob, type PurchaseOrderEmailJob, type QueueName } from '@saragon436/erp-contracts';
+import type { FiscalGateway } from './fiscal/gateway.js';
+import { FiscalHandler, type FiscalJob } from './fiscal/handler.js';
+import { SimulatedFiscalGateway } from './fiscal/simulator.js';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import pg from 'pg';
@@ -11,8 +14,20 @@ import { OutboxRelay, type Publisher } from './outbox/relay.js';
 
 const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`);
 
+/** Envío real a SUNAT: requiere el certificado digital y la clave SOL de la empresa (homologación). Nunca en el repo. */
+function fiscalGateway(kind: 'simulator' | 'sunat'): FiscalGateway {
+  if (kind === 'sunat') {
+    throw new Error(
+      'FISCAL_GATEWAY=sunat aún no está disponible: el envío real necesita el certificado digital y la clave SOL, que se configuran en la '
+      + 'homologación (nunca en el repositorio). Use FISCAL_GATEWAY=simulator.',
+    );
+  }
+  return new SimulatedFiscalGateway();
+}
+
 async function main() {
   const env = loadEnv();
+  const gateway = fiscalGateway(env.FISCAL_GATEWAY);
   const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 10, application_name: 'erp-worker' });
   // BullMQ exige maxRetriesPerRequest = null en las conexiones de los workers.
   const connection = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
@@ -35,6 +50,19 @@ async function main() {
   };
 
   const notifications = new NotificationHandler(pool, redis, mailer);
+  const fiscalQueue = queues.get(Queues.Fiscal)!;
+  const fiscal = new FiscalHandler(pool, gateway, {
+    async add(job, delayMs) {
+      await fiscalQueue.add(job.type, job, {
+        jobId: job.eventId, delay: delayMs, attempts: 8, backoff: { type: 'exponential', delay: 5_000 },
+        removeOnComplete: { age: 7 * 24 * 3600 }, removeOnFail: false,
+      });
+    },
+  }, (job) => notifications.handle(job), { timeoutMs: env.FISCAL_TIMEOUT_MS, log });
+  // Barrido de la cola fiscal: recupera lo que se perdió entre el commit y la cola.
+  await fiscalQueue.upsertJobScheduler('cpe.sweep', { every: 60_000 }, {
+    name: 'cpe.sweep', opts: { removeOnComplete: { count: 100 }, removeOnFail: { count: 500 } },
+  });
   const maintenance = new MaintenanceHandler(pool, redis, mailer, log);
   const purchaseOrders = new PurchaseOrderMailHandler(pool, mailer, log);
   // Un programador por tarea: con varias réplicas del worker, BullMQ crea un solo trabajo por intervalo.
@@ -60,8 +88,12 @@ async function main() {
       },
       { connection, concurrency: 2 },
     ),
-    // La cola fiscal se activa en la Fase 2 junto con las tablas de comprobantes;
-    // la política (src/fiscal/policy.ts) y el simulador ya están probados.
+    // Comprobantes: envío, consulta de estado y barrido. Pocos a la vez, como pide SUNAT.
+    new Worker(
+      Queues.Fiscal,
+      async (job) => (job.name === 'cpe.sweep' ? fiscal.sweep() : fiscal.handle(job.data as FiscalJob)),
+      { connection, concurrency: 4 },
+    ),
   ];
   for (const w of workers) {
     w.on('failed', (job, err) => log(`trabajo fallido ${w.name}/${job?.id} intento ${job?.attemptsMade}: ${err.message}`));

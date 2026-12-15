@@ -8,6 +8,8 @@ const schema = z.object({
   SMTP_URL: z.string().optional(),
   MAIL_FROM: z.string().default('ERP <no-responder@ejemplo.pe>'),
   FISCAL_GATEWAY: z.enum(['simulator', 'sunat']).default('simulator'),
+  /** Espera máxima de SUNAT por envío o consulta: vencida, el comprobante queda en UNKNOWN_RESULT y se consulta. */
+  FISCAL_TIMEOUT_MS: z.coerce.number().int().min(1000).default(30_000),
   OUTBOX_POLL_MS: z.coerce.number().int().min(100).default(1000),
   OUTBOX_BATCH: z.coerce.number().int().min(1).max(500).default(100),
 });

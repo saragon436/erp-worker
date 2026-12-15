@@ -20,6 +20,8 @@ describe('Outbox → cola → aviso (integración)', () => {
 
   beforeAll(async () => {
     await pool.query(`DELETE FROM notify.notifications WHERE kind LIKE 'prueba.%' OR source_event IS NOT NULL`);
+    // Repetible: borra lo que dejó una corrida anterior de esta misma prueba.
+    await pool.query(`DELETE FROM messaging.outbox WHERE aggregate_id IN ('r1','x')`);
     await pool.query(`UPDATE messaging.outbox SET published_at = now() WHERE published_at IS NULL`);
     const { rows } = await pool.query(
       `INSERT INTO core.users (email, full_name, password_hash) VALUES ('worker.prueba@ejemplo.pe', 'Prueba Worker', 'x')
@@ -66,8 +68,8 @@ describe('Outbox → cola → aviso (integración)', () => {
     expect(await handler.handle(job)).toBe(0); // reintento: no duplica
 
     const { rows } = await pool.query(`SELECT title FROM notify.notifications WHERE user_id = $1`, [userId]);
-    expect(rows).toEqual([{ title: 'Rechazaron tu solicitud de descuento' }]);
-    expect(mails).toEqual(['worker.prueba@ejemplo.pe|Rechazaron tu solicitud de descuento']);
+    expect(rows).toEqual([{ title: 'Rechazaron tu solicitud de descuento en venta' }]);
+    expect(mails).toEqual(['worker.prueba@ejemplo.pe|Rechazaron tu solicitud de descuento en venta']);
     await new Promise((r) => setTimeout(r, 200));
     expect(received).toHaveLength(1);
     await sub.quit();

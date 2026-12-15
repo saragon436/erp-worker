@@ -101,8 +101,9 @@ export class FiscalHandler {
               to_char(d.issued_at AT TIME ZONE 'America/Lima', 'HH24:MI:SS') AS issue_time, to_char(d.due_date, 'YYYY-MM-DD') AS due_date,
               d.currency, d.payment_terms, d.customer_doc_type, d.customer_doc_number, d.customer_name, d.customer_address,
               d.igv_percent::text AS igvp, d.subtotal::text AS subtotal, d.exempt::text AS exempt, d.igv::text AS igv, d.total::text AS total,
-              co.ruc, co.legal_name, b.sunat_code
-         FROM billing.documents d JOIN core.companies co ON co.id = d.company_id JOIN core.branches b ON b.id = d.branch_id WHERE d.id = $1`, [id]);
+              co.ruc, co.legal_name, b.sunat_code, d.note_reason_code, d.note_support, f.doc_type AS ref_type, f.series AS ref_series, f.number AS ref_number
+         FROM billing.documents d JOIN core.companies co ON co.id = d.company_id JOIN core.branches b ON b.id = d.branch_id
+         LEFT JOIN billing.documents f ON f.id = d.ref_document_id WHERE d.id = $1`, [id]);
     const { rows: lines } = await c.query(
       `SELECT line_no, description, unit_code, quantity::text AS q, unit_price::text AS up, amount::text AS a, taxable, tax_included
          FROM billing.document_lines WHERE document_id = $1 ORDER BY line_no`, [id]);
@@ -112,6 +113,9 @@ export class FiscalHandler {
       issuer: { ruc: String(d.ruc).trim(), legalName: d.legal_name, branchCode: d.sunat_code },
       customer: { docType: d.customer_doc_type, docNumber: d.customer_doc_number, name: d.customer_name, address: d.customer_address },
       igvPercent: d.igvp, subtotal: d.subtotal, exempt: d.exempt, igv: d.igv, total: d.total,
+      reference: d.ref_type
+        ? { docType: d.ref_type, number: cpeNumber(d.ref_series, d.ref_number), reasonCode: d.note_reason_code, support: d.note_support }
+        : null,
       lines: lines.map((l) => ({
         lineNo: l.line_no, description: l.description, unitCode: l.unit_code, quantity: l.q, unitPrice: l.up, amount: l.a, taxable: l.taxable,
         taxIncluded: l.tax_included,

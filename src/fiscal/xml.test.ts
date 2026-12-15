@@ -56,3 +56,32 @@ describe('XML del comprobante (UBL 2.1)', () => {
     expect(xmlHash(buildCpeXml({ ...base, total: '486.51' }))).not.toBe(a);
   });
 });
+
+describe('XML de las notas (UBL 2.1)', () => {
+  const nc: CpeXmlData = {
+    ...base, docType: '07', series: 'FC01', number: 1, subtotal: '152.54', exempt: '0.00', igv: '27.46', total: '180.00',
+    reference: { docType: '01', number: 'F001-00001221', reasonCode: '05', support: 'Descuento comercial por volumen' },
+    lines: [{ lineNo: 1, description: 'Descuento · ACEITE VEGETAL BOTELLA 1 L · Caja x12', unitCode: 'NIU', quantity: '1', unitPrice: '180.0000', amount: '180.00', taxable: true, taxIncluded: true }],
+  };
+
+  it('NC: CreditNote con el motivo oficial, el comprobante que modifica y sin forma de pago', () => {
+    const xml = buildCpeXml(nc);
+    expect(xml).toContain('<CreditNote xmlns="urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2"');
+    expect(xml).toContain('<cbc:ID>FC01-00000001</cbc:ID>');
+    expect(xml).toContain('<cac:DiscrepancyResponse><cbc:ReferenceID>F001-00001221</cbc:ReferenceID><cbc:ResponseCode>05</cbc:ResponseCode>');
+    expect(xml).toContain('<cbc:DocumentTypeCode>01</cbc:DocumentTypeCode>');
+    expect(xml).toContain('<cbc:CreditedQuantity unitCode="NIU">1</cbc:CreditedQuantity>');
+    expect(xml).toContain('<cbc:TaxAmount currencyID="PEN">27.46</cbc:TaxAmount>');
+    expect(xml).not.toContain('InvoiceTypeCode');
+    expect(xml).not.toContain('FormaPago');
+    expect(xml.endsWith('</CreditNote>')).toBe(true);
+  });
+
+  it('ND: DebitNote con RequestedMonetaryTotal; una nota sin referencia no se arma', () => {
+    const xml = buildCpeXml({ ...nc, docType: '08', series: 'FD01', reference: { ...nc.reference!, reasonCode: '01', support: 'Intereses por mora' } });
+    expect(xml).toContain('<DebitNote xmlns="urn:oasis:names:specification:ubl:schema:xsd:DebitNote-2"');
+    expect(xml).toContain('<cac:RequestedMonetaryTotal>');
+    expect(xml).toContain('<cbc:DebitedQuantity unitCode="NIU">1</cbc:DebitedQuantity>');
+    expect(() => buildCpeXml({ ...nc, reference: null })).toThrow(/no tiene el comprobante/);
+  });
+});
